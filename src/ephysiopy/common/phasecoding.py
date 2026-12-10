@@ -5,6 +5,7 @@ import matplotlib.pylab as plt
 import numpy as np
 import pycwt
 import pywt
+import seaborn as sns
 from pactools import Comodulogram
 from pactools.dar_model import DAR
 from pactools.delay_estimator import DelayEstimator
@@ -20,6 +21,7 @@ from ephysiopy.common.utils import (
     find_runs,
     fixAngle,
 )
+from ephysiopy.visualise.utils import colored_line
 
 jet_cmap = matplotlib.colormaps["jet"]
 cbar_fontsize = 8
@@ -38,7 +40,10 @@ class LFPOscillations:
     def __init__(self, lfp: EEGCalcsGeneric):
         self.sig = lfp.sig
         self.fs = lfp.fs
-        self.time = lfp.time
+        if hasattr(lfp, "time"):
+            self.time = lfp.time
+        else:
+            self.time = np.linspace(0, len(self.sig) / self.fs, len(self.sig))
         # these member variables are used in power_spectrum()
         self.smthKernelWidth = 2
         self.smthKernelSigma = 0.1875
@@ -109,12 +114,15 @@ class LFPOscillations:
             Additional keyword arguments.
             Valid kwargs include:
                 add_plv (bool) - whether to add the phase locking value to the plot (default is False).
+                add_phase_colour (bool) - whether to colour the bandpass filtered LFP plots by phase
         """
         # ---- START TEMP TESTING -------
         sig = self.sig
         F_theta = self.getFreqPhase(band2filter=[6, 12])
         F_gamma = self.getFreqPhase(band2filter=[20, 90])
+
         sig_slice = slice(int(start * self.fs), int(stop * self.fs))
+
         theta = F_theta.filt_sig[sig_slice]
         gamma = F_gamma.filt_sig[sig_slice]
 
@@ -127,7 +135,12 @@ class LFPOscillations:
         )
         power = np.abs(cwtmatr[:-1, :-1]) ** 2
         t = np.linspace(start, stop, len(_sig))
+
+        # TODO: Turn this into a GridSpec plot where the top CWT image
+        # takes up 1/2 the figure and the LFP and speed plots take up 1/4
+        # each
         fig, ax = plt.subplots(3, 1, sharex=True)
+
         ax[0].pcolormesh(
             t,
             freqs,
@@ -137,6 +150,7 @@ class LFPOscillations:
             # vmin=0,
             cmap="jet",
         )
+        ax[0].set_ylabel("Log freq (Hz)")
         ax[0].set_yscale("log")
         if kwargs.get("add_plv", False):
             plv = get_slice_plv(F_theta, F_gamma, sig_slice)
@@ -149,10 +163,15 @@ class LFPOscillations:
                 weight="bold",
                 fontsize=12,
             )
-        # fig.colorbar(im, ax=ax[0], label="Power")
+        # fig.colorbar(im, ax=ax[0], label="Power", location="bottom")
         ax[1].plot(t, _sig, "lightgrey")
-        ax[1].plot(t, theta, "b", label="Theta")
-        ax[1].plot(t, gamma, "r", label="Gamma")
+        if kwargs.get("add_phase_colour", False):
+            col_map = sns.color_palette("hsv", as_cmap=True)
+            colored_line(t, theta, F_theta.phase, ax[1], cmap=col_map)
+            colored_line(t, gamma, F_gamma.phase, ax[1], cmap=col_map)
+        else:
+            ax[1].plot(t, theta, "b", label="Theta")
+            ax[1].plot(t, gamma, "r", label="Gamma")
         ax[1].set_ylabel("LFP (a.u.)")
         ax[1].legend(prop={"weight": "bold", "size": 14})
         # plot speed
@@ -704,14 +723,14 @@ class LFPOscillations:
                 for s1, s2 in zip(spd_bins[:-1], spd_bins[1:])
             ]
 
-        mean_freqs = __freq_calc__(np.mean)
+        mean_freqs = __freq_calc__(np.ma.mean)
         counts = [
             np.count_nonzero(
                 np.ma.logical_and(pos_data.speed >= s1, pos_data.speed < s2)
             )
             for s1, s2 in zip(spd_bins[:-1], spd_bins[1:])
         ]
-        std_freqs = __freq_calc__(np.std) / np.sqrt(counts)
+        std_freqs = __freq_calc__(np.ma.std) / np.ma.sqrt(counts)
 
         # mask the speed and lfp vectors so we can return these based
         # on the low/high bounds of speed & theta for doing correlations/
@@ -726,7 +745,10 @@ class LFPOscillations:
         # alternative argument here says we expect the correlation
         # to be positive
         res = stats.linregress(
-            np.array(spd_bins)[0:-1], mean_freqs, alternative="greater"
+            np.array(spd_bins)[0:-1],
+            mean_freqs,
+            alternative="greater",
+            nan_policy="omit",
         )
 
         if plot:
@@ -745,13 +767,13 @@ class LFPOscillations:
                     alpha=0.7,
                 )
                 plt.colorbar(pcm, ax=ax)
-            # ax.errorbar(
-            #     x=spd_bins[1:] - low_speed,
-            #     y=mean_freqs,
-            #     yerr=std_freqs,
-            #     linestyle="-",
-            #     color=line_colour,
-            # )
+            ax.errorbar(
+                x=spd_bins[1:] - low_speed,
+                y=mean_freqs,
+                yerr=std_freqs,
+                linestyle="-",
+                color=line_colour,
+            )
             ax.set_ylim((low_theta, high_theta))
             ax.set_xlim((low_speed, high_speed))
             ax.set_ylabel("Frequency (Hz)")
@@ -800,9 +822,9 @@ class LFPOscillations:
 
         return mean_resultant_vector(phase[idx])
 
-    def get_theta_phase(self, cluster_times: np.ndarray, **kwargs):
+    def get_phase_of_firing(self, cluster_times: np.ndarray, **kwargs):
         """
-        Calculates the phase of theta at which a cluster emitted spikes
+        Calculates the LFP phase at which a cluster emitted spikes
         and returns a fit to a vonmises distribution.
 
         Parameters
@@ -813,9 +835,9 @@ class LFPOscillations:
         Notes
         -----
         kwargs can include:
-            low_theta : int
+            low_freq : int
                 Low end for bandpass filter.
-            high_theta : int
+            high_freq : int
                 High end for bandpass filter.
 
         Returns
@@ -826,9 +848,9 @@ class LFPOscillations:
             and the y values for the vonmises distribution.
 
         """
-        low_theta = kwargs.pop("low_theta", 6)
-        high_theta = kwargs.pop("high_theta", 12)
-        F = self.getFreqPhase([low_theta, high_theta])
+        low_freq = kwargs.pop("low_freq", 6)
+        high_freq = kwargs.pop("high_freq", 12)
+        F = self.getFreqPhase([low_freq, high_freq])
         phase = F.phase
         # get indices into the phase vector
         phase_idx = np.searchsorted(self.time, cluster_times, side="left").astype(int)

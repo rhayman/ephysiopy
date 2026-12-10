@@ -1,8 +1,10 @@
 import os
 import re
 import warnings
+from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path, PurePath
-from typing import OrderedDict, override
+from typing import ClassVar, override
 
 import numpy as np
 from phylib.io.model import TemplateModel
@@ -287,7 +289,7 @@ class AxonaTrial(TrialInterface):
 class OpenEphysBase(TrialInterface):
     # The numbers after the strings in this list are the node id's
     # in openephys
-    record_methods = [
+    record_methods: ClassVar = [
         "Acquisition Board [0-9][0-9][0-9]",
         "Acquisition Board",
         "Neuropix-PXI [0-9][0-9][0-9]",
@@ -298,7 +300,7 @@ class OpenEphysBase(TrialInterface):
         "Sources/Rhythm FPGA [0-9][0-9][0-9]",
     ]
 
-    file_path_list = [
+    file_path_list: ClassVar = [
         "path2APdata",
         "path2LFPdata",
         "path2APOEBin",
@@ -306,6 +308,7 @@ class OpenEphysBase(TrialInterface):
         "path2EventsData",
         "path2KiloSortData",
         "path2NWBData",
+        "path2RippleDetector",
         "path2SyncMessages",
     ]
 
@@ -321,6 +324,7 @@ class OpenEphysBase(TrialInterface):
         self.path2EventsData = []
         self.path2KiloSortData = []
         self.path2NWBData = []
+        self.path2RippleDetector = []
         self.path2SyncMessages = []
 
         self.load_settings()
@@ -328,7 +332,7 @@ class OpenEphysBase(TrialInterface):
         if self.rec_kind.value == RecordingKind.UNKNOWN.value:
             rec_method = [
                 re.search(m, k).string
-                for k in self.settings.processors.keys()
+                for k in self.settings.processors
                 for m in self.record_methods
                 if re.search(m, k) is not None
             ][0]
@@ -646,9 +650,13 @@ class OpenEphysBase(TrialInterface):
                     self.clusterData = K
                     self.cluster_data_id = s_name
                     print(f"Creating template model for {ks_path}")
-                    plugin = self.settings.get_plugin("Neuropix")[0]
-                    channel_count = plugin.get_stream(s_name).channel_count
-                    sample_rate = plugin.get_stream(s_name).sample_rate
+                    plugin = self.settings.get_plugin(self.rec_plugin.pluginName)
+                    channel_count = plugin.get_stream(str(s_name)).channel_count
+                    if channel_count == 0:
+                        channel_count = plugin.stream[0].channel_count
+                    sample_rate = plugin.get_stream(str(s_name)).sample_rate
+                    if sample_rate == 0:
+                        sample_rate = plugin.stream[0].sample_rate
                     self.template_model = TemplateModel(
                         dir_path=ks_path,
                         sample_rate=sample_rate,
@@ -668,6 +676,8 @@ class OpenEphysBase(TrialInterface):
 
         if cluster_data_id != self.cluster_data_id:
             __load_kilo__(cluster_data_id, **kws)
+
+        return self.clusterData.channels_clusters
 
     def load_pos_data(
         self, ppm: int = 300, jumpmax: int = 100, *args, **kwargs

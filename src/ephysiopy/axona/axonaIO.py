@@ -557,6 +557,7 @@ class Tetrode(IO):
             )
             pos_times_in_samples = np.nonzero(mask)[1]
             mask = np.ma.isin(spike_pos_samples, pos_times_in_samples)
+        # breakpoint()
         if mask is not None:
             self.spike_times.mask = mask.data
             self.waveforms.mask = mask.data

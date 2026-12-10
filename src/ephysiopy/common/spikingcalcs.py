@@ -3,11 +3,11 @@ from collections import namedtuple
 
 import boost_histogram as bh
 import matplotlib.pylab as plt
-import matplotlib.transforms as transforms
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from astropy.convolution import Box1DKernel, Gaussian1DKernel, convolve
+from matplotlib import transforms
 from scipy import signal, stats
 from scipy.special import erf
 
@@ -23,7 +23,7 @@ from ephysiopy.common.utils import (
 
 def get_burstiness(
     isi_matrix: np.ndarray, whiten: bool = False, plot_pcs: bool = False
-) -> np.ndarray:
+) -> tuple[np.ndarray, ...]:
     """
     Returns the burstiness of a waveform.
 
@@ -35,10 +35,15 @@ def get_burstiness(
 
     Returns
     -------
-    np.ndarray
+    tuple of np.ndarray
+        - burstiness_scores: The burstiness scores for each neuron.
+        - pca_matrix: The PCA-transformed ISI matrix.
+        - isi_matrix: The original ISI matrix (with NaN rows removed).
 
     Notes
     -----
+    Doesn't necessarily need to be used to classify burstiness, could also
+    be used to split isis into two groups based on theta rythmicity for example
     Algorithm:
 
     1) The interspike intervals between 0 and 60ms were binned into 2ms bins,
@@ -86,6 +91,12 @@ def get_burstiness(
         warnings.warn("NaN values detected in isi_matrix, removing those rows")
         isi_matrix = isi_matrix[~remove_idx, :]
 
+    # A.1) Apply a standard scaler to the isi_matrix to standardize the features
+    from sklearn.preprocessing import MaxAbsScaler as Scaler
+
+    scaler = Scaler()
+    isi_matrix = scaler.fit_transform(isi_matrix)
+
     # B) do the PCA
     from sklearn.decomposition import PCA
 
@@ -102,6 +113,7 @@ def get_burstiness(
         minit="points",
         iter=20,
         missing="raise",
+        rng=np.random.default_rng(42),
     )
 
     # D) do the linear discriminant analysis
@@ -170,65 +182,10 @@ def get_burstiness(
         # Plot the ISI data sorted by the distances to the discriminant
         # boundary
         _, ax2 = plt.subplots(figsize=(5, 12))
-        sorted_indices = np.argsort(pca_distances.squeeze())
-        # normalise the ISIS matrix for better visualisation
-        isi_matrix = isi_matrix / np.max(isi_matrix, axis=-1, keepdims=True)
-        xi = np.linspace(0, 60, isi_matrix.shape[1] + 1)
-        yi = np.arange(isi_matrix.shape[0] + 1)
-        vmax = np.max(isi_matrix[sorted_indices, :])
+        plot_sorted_burstiness(pca_distances, isi_matrix, ax=ax2)
 
-        ax2.pcolormesh(
-            xi,
-            yi,
-            isi_matrix[sorted_indices, :],
-            cmap="viridis",
-            edgecolors="face",
-            vmax=vmax,
-        )
-        ax2.set_aspect(0.1)
-        ax2.set_xlabel("ISI bins(ms)")
-        ax2.set_xticks([0, 60])
-        ax2.set_ylabel("Cells")
-        ax2.set_yticks([])
-        ax2.annotate(
-            "Less bursty",
-            xy=(-0.1, 0.95),
-            xytext=(-0.1, 0.7),
-            xycoords="axes fraction",
-            arrowprops=dict(arrowstyle="->", color="black"),
-            rotation=90,
-            fontsize=10,
-            color="black",
-            ha="center",
-        )
-        ax2.annotate(
-            "More bursty",
-            xy=(-0.1, 0.05),
-            xytext=(-0.1, 0.2),
-            xycoords="axes fraction",
-            arrowprops=dict(arrowstyle="->", color="black"),
-            rotation=90,
-            fontsize=10,
-            color="black",
-            ha="center",
-        )
-
-        # Plot the distances as a histogram
-        fig3 = plt.figure()
-        ax3 = fig3.add_subplot(111)
-        _, bins, patches = ax3.hist(pca_distances, bins=150, density=True, color="blue")
-        for bin_patch in zip(bins[:-1], patches):
-            if bin_patch[0] < lda.intercept_:
-                bin_patch[1].set_facecolor("red")
-        axtrans = transforms.blended_transform_factory(ax3.transData, ax3.transAxes)
-        ax3.vlines(
-            lda.intercept_, ymin=0, ymax=1, colors="black", transform=axtrans, zorder=1
-        )
-        ax3.set_xlabel("Burstiness")
-        ax3.set_ylabel("Probability")
-
-        # Try a plot using seaborn
-        _, ax4 = plt.subplots(figsize=(7, 5))
+        # Plot the distances as a histogram using seaborn
+        _, ax3 = plt.subplots(figsize=(7, 5))
         df = pd.DataFrame({"Burstiness": pca_distances, "Cluster": km[1]})
         sns.histplot(
             df,
@@ -236,15 +193,83 @@ def get_burstiness(
             stat="density",
             bins=150,
             kde=True,
-            ax=ax4,
+            ax=ax3,
         )
-        axtrans = transforms.blended_transform_factory(ax4.transData, ax4.transAxes)
-        ax4.vlines(
+        axtrans = transforms.blended_transform_factory(ax3.transData, ax3.transAxes)
+        ax3.vlines(
             lda.intercept_, ymin=0, ymax=1, colors="black", transform=axtrans, zorder=1
         )
         plt.show()
     # return the distances as the burstiness score
     return pca_distances.squeeze(), pca_matrix, isi_matrix
+
+
+def plot_sorted_burstiness(pca_distances: np.ndarray, isi_matrix: np.ndarray, **kws):
+    """Plot the ISI data sorted by the distances to the discriminant boundary
+
+    Parameters
+    ----------
+    pca_distances : np.ndarray
+        The distances of the PCA-transformed ISI matrix to the discriminant boundary.
+    isi_matrix : np.ndarray
+        The original ISI matrix (with NaN rows removed).
+
+    """
+    if "ax" in kws:
+        ax = kws.pop("ax")
+        fig = plt.gcf()
+    else:
+        fig = plt.figure(figsize=(4, 8))
+        ax = fig.add_subplot(111)
+    sorted_indices = np.argsort(pca_distances.squeeze())
+    # normalise the ISIS matrix for better visualisation
+    isi_matrix = isi_matrix / np.max(isi_matrix, axis=-1, keepdims=True)
+    xi = np.linspace(0, 60, isi_matrix.shape[1] + 1)
+    yi = np.arange(isi_matrix.shape[0] + 1)
+    vmax = np.max(isi_matrix[sorted_indices, :])
+
+    pcol = ax.pcolormesh(
+        xi,
+        yi,
+        isi_matrix[sorted_indices, :],
+        cmap="viridis",
+        edgecolors="face",
+        vmax=vmax,
+    )
+    ax.set_aspect(0.1)
+    ax.set_xlabel("ISI bins(ms)")
+    ax.set_xticks([0, 60])
+    ax.set_ylabel("Cells")
+    ax.set_yticks([])
+    more_at_top = pca_distances[sorted_indices[0]] < pca_distances[sorted_indices[-1]]
+    ax.annotate(
+        "More bursty" if more_at_top else "Less bursty",
+        xy=(-0.1, 0.95),
+        xytext=(-0.1, 0.7),
+        xycoords="axes fraction",
+        arrowprops=dict(arrowstyle="->", color="black"),
+        rotation=90,
+        fontsize=10,
+        color="black",
+        ha="center",
+    )
+    ax.annotate(
+        "Less bursty" if more_at_top else "More bursty",
+        xy=(-0.1, 0.05),
+        xytext=(-0.1, 0.2),
+        xycoords="axes fraction",
+        arrowprops=dict(arrowstyle="->", color="black"),
+        rotation=90,
+        fontsize=10,
+        color="black",
+        ha="center",
+    )
+    # add colourbar
+    cbar = plt.colorbar(pcol, ax=ax)
+    # and constrain its y size
+    cbar.ax.set_ylim(0, 1)
+    cbar.set_label("Normalized ISI Probability", rotation=270, labelpad=15)
+    return fig
 
 
 def mahal(u, v):
@@ -862,7 +887,7 @@ class SpikeCalcsGeneric:
         )
         return res
 
-    def get_ifr(self, spike_times: np.array, **kwargs) -> np.ndarray:
+    def get_ifr(self, **kwargs) -> np.ndarray:
         """
         Returns the instantaneous firing rate of the cluster
 
@@ -880,6 +905,7 @@ class SpikeCalcsGeneric:
         np.ndarray
             The instantaneous firing rate of the cluster
         """
+        spike_times = self.spike_times
         posSampRate = self.pos_sample_rate
         x1 = np.floor(spike_times * posSampRate).astype(int)
         spk_hist = np.bincount(x1, minlength=self.n_pos_samples)

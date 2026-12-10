@@ -2,7 +2,7 @@ import weakref
 from functools import wraps
 
 import numpy as np
-import numpy.ma as ma
+from numpy import ma
 from scipy import ndimage as ndi
 from scipy import signal, stats
 from skimage.measure._regionprops import PROPS as _PROPS
@@ -164,7 +164,7 @@ class SpikeTimes(object):
         setattr(obj, self.private_name, value)
 
 
-class SpikingProperty(object):
+class SpikingProperty:
     """
     Interface for getting attributes by using spike times to
     retrieve their values. Spike times can be masked to
@@ -1337,6 +1337,14 @@ class FieldProps(RegionProperties):
         return np.nanstd(vals, axis=0)
 
     def __getattr__(self, attr):
+        if attr == "__setstate__":
+            # When deserializing this object with pickle, `__setstate__`
+            # is accessed before any other attributes like `self._intensity_image`
+            # are available which leads to a RecursionError when trying to
+            # access them later on in this function. So guard against this by
+            # provoking the default AttributeError (gh-6465).
+            return self.__getattribute__(attr)
+
         if self._intensity_image is None and attr in _require_intensity_image:
             raise AttributeError(
                 f"Attribute '{attr}' unavailable when `intensity_image` "

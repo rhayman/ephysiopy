@@ -1147,7 +1147,6 @@ class FigureMaker:
         return ax
 
     @saveFigure
-    @print_cluster_channel
     def plot_theta_vs_running_speed(self, **kwargs) -> plt.Axes:
         """
         Plots theta frequency versus running speed.
@@ -1303,7 +1302,7 @@ class FigureMaker:
         self, cluster: int, channel: int, **kwargs
     ) -> plt.Axes:
         """
-        Plots the theta phase for the specified cluster and channel.
+        Plots the LFP phase of firing for the specified cluster and channel.
 
         Parameters
         ----------
@@ -1320,7 +1319,7 @@ class FigureMaker:
         Returns
         -------
         plt.Axes
-            The axes containing the theta phase plot.
+            The axes containing the phase plot.
         """
 
         from ephysiopy.common.phasecoding import LFPOscillations
@@ -1334,7 +1333,7 @@ class FigureMaker:
 
         L = LFPOscillations(self.EEGCalcs)
         ts = self.get_spike_times(cluster, channel)
-        phase, _, _ = L.get_theta_phase(ts, **kwargs)  # phase in radians
+        phase, _, _ = L.get_phase_of_firing(ts, **kwargs)  # phase in radians
 
         phase = rotate_data(phase, np.pi)
         try:

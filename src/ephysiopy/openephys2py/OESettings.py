@@ -1037,7 +1037,7 @@ class RippleDetector(OEPlugin):
         out["ttl_timestamps"] = timestamps[states == out_ttl]
         out["ttl_timestamps_off"] = timestamps[states == out_ttl * -1]
         all_ons = timestamps[states == save_ttl]
-        out["no_laser_ttls"] = np.lib.setdiff1d(all_ons, out["ttl_timestamps"])
+        out["no_laser_ttls"] = np.setdiff1d(all_ons, out["ttl_timestamps"])
         if len(out["ttl_timestamps_off"]) == len(out["ttl_timestamps"]):
             out["stim_duration"] = np.nanmean(
                 out["ttl_timestamps_off"] - out["ttl_timestamps"]

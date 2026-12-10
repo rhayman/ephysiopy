@@ -1,4 +1,3 @@
-import matplotlib.pyplot as plt
 import numpy as np
 from pycircstat2.utils import rotate_data
 from scipy import ndimage
@@ -22,6 +21,7 @@ from ephysiopy.common.statscalcs import (
 from ephysiopy.common.utils import BinnedData, VariableToBin, flatten_list
 from ephysiopy.io.recording import AxonaTrial
 from ephysiopy.phase_precession.config import phase_precession_config
+from ephysiopy.phase_precession.plotting import plot_regressor
 
 subaxis_title_fontsize = 10
 
@@ -117,7 +117,8 @@ class phasePrecessionND:
 
         # ---------- Set up the parameters ----------
         # this adds, as attributes, the parameters defined in the
-        # pp_config dictionary
+        # pp_config dictionary and/or in kwargs. Note the kwargs values
+        # should over-ride those in pp_config
         self.update_config(pp_config)
         self.update_config(kwargs)
 
@@ -551,32 +552,7 @@ class phasePrecessionND:
             The axes with the plot
         """
         assert regressor in self.regressors
-        col = kwargs.get("col", "k")
-        ms = kwargs.get("ms", 3)
-        if ax is None:
-            fig = plt.figure(figsize=(3, 5))
-            ax = fig.add_subplot(111)
-        else:
-            ax = ax
-        slope = result.slope
-        intercept = result.intercept
-        mm = (0, -4 * np.pi, -2 * np.pi, 2 * np.pi, 4 * np.pi)
-        for m in mm:
-            ax.plot((-1, 1), (-slope + intercept + m, slope + intercept + m), "r", lw=3)
-            ax.plot(vals, pha + m, ".", c=col, ms=ms)
-        ax.set_xlim(-1, 1)
-        xtick_locs = np.linspace(-1, 1, 3)
-        ax.set_xticks(xtick_locs, list(map(str, xtick_locs)))
-        ax.set_yticks(sorted(mm), ["-4π", "-2π", "0", "2π", "4π"])
-        ax.set_ylim(-2 * np.pi, 4 * np.pi)
-        title_str0 = f"{regressor} vs phase: slope = {slope:.2f}"
-        title_str1 = f"\nintercept = {intercept:.2f}"
-        title_str2 = f"\np_shuffled = {result.p_shuffled:.2f}"
-        title_str = title_str0 + title_str1 + title_str2
-        ax.set_title(title_str, fontsize=subaxis_title_fontsize)
-        ax.set_ylabel("Phase", fontsize=subaxis_title_fontsize)
-        ax.set_xlabel("Normalised position", fontsize=subaxis_title_fontsize)
-        return ax
+        return plot_regressor(regressor, vals, pha, result, ax=ax, **kwargs)
 
 
 """

@@ -2,6 +2,7 @@ import abc
 import os
 import warnings
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path, PurePath
 
 import numpy as np
@@ -112,6 +113,12 @@ class TrialInterface(FigureMaker, metaclass=abc.ABCMeta):
         self._concatenated = False  # whether this is a concatenated trial
         self._concatenated_trials = None  # list of trials if a concatenated trial
         self._rec_kind = kwargs.get("rec_kind", RecordingKind.UNKNOWN)
+
+    def __iter__(self):
+        pass
+
+    def __next__(self):
+        pass
 
     @classmethod
     def __subclasshook__(cls, subclass):
@@ -1160,7 +1167,7 @@ class TrialInterface(FigureMaker, metaclass=abc.ABCMeta):
 
     def get_binned_psth(
         self, cluster: int | list, channel: int | list, **kwargs
-    ) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    ) -> BinnedData:
         """
         Computes the binned peri-stimulus time histogram (PSTH) for a given cluster and channel as an array that can be used for plt.imshow()
 
@@ -1183,7 +1190,13 @@ class TrialInterface(FigureMaker, metaclass=abc.ABCMeta):
         bins = kwargs.get("bins", (8000, 150))
         ranges = kwargs.get("ranges", ((0, 8000), (-0.05, 0.1)))
         h, e = np.histogramdd([psth[1], psth[0]], bins=bins, range=ranges)
-        return h, e
+        bd = BinnedData(
+            VariableToBin.TIME,
+            MapType.SPK,
+            [np.ma.MaskedArray(h)],
+            [np.ma.MaskedArray(e[0])],
+        )
+        return bd
 
     def get_spatial_info_score(
         self, cluster: int | list, channel: int | list, **kwargs

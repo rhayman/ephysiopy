@@ -13,7 +13,10 @@ from ephysiopy.common.fieldcalcs import (
     FieldProps,
     RunProps,
 )
-from ephysiopy.common.utils import BinnedData, flatten_list, repeat_ind
+from ephysiopy.common.statscalcs import (
+    CircStatsResults,
+)
+from ephysiopy.common.utils import BinnedData, flatten_list, repeat_ind, clean_kwargs
 from ephysiopy.io.recording import AxonaTrial
 from ephysiopy.visualise.plotting import _add_colour_wheel
 from ephysiopy.visualise.utils import (
@@ -51,6 +54,7 @@ def plot_phase_precession(
     # scatter plot of phase vs normalised position
     # repeat the y-axis values for clarity
     mm = (0, -4 * np.pi, -2 * np.pi, 2 * np.pi, 4 * np.pi)
+    kwargs = clean_kwargs(plt.scatter, kwargs)
     for m in mm:
         ax.plot((-1, 1), (-slope + intercept + m, slope + intercept + m), "r", lw=3)
         ax.scatter(normalised_position, phase + m, s=6, c="k", **kwargs)
@@ -71,7 +75,7 @@ def imshow_phase_precession(
     normalised_position, normalised_phase, fig_params=None, **kwargs
 ):
     """
-    Plots a heat map type representation of phase precession.
+    Plots a heat map type representation of phase precession and the scatter plot of the phase vs normalised position.
 
     Parameters
     ----------
@@ -89,19 +93,21 @@ def imshow_phase_precession(
     n_pos_bins = kwargs.get("pos_bins", 21)
     n_phase_bins = kwargs.get("phase_bins", 36)
     smooth = kwargs.get("smooth", True)
+    regressor = kwargs.get("regressor", "Normalised position")
+    result = kwargs.pop("result", None)
 
     # we will repeat the phase values for clarity so we need to make
     # sure the bins are set up to accomodate this and double
     # the size of the phase data adding 2*pi to the phase values to repeat them
-    normalised_phase = np.concatenate([normalised_phase, normalised_phase + 2 * np.pi])
-    normalised_position = np.concatenate([normalised_position, normalised_position])
+    _normalised_phase = np.concatenate([normalised_phase, normalised_phase + 2 * np.pi])
+    _normalised_position = np.concatenate([normalised_position, normalised_position])
 
     X, Y = np.meshgrid(
         np.linspace(-1, 1, n_pos_bins), np.linspace(0, 4 * np.pi, n_phase_bins * 2)
     )
     hh = np.histogram2d(
-        np.array(normalised_phase),
-        np.array(normalised_position),
+        np.array(_normalised_phase),
+        np.array(_normalised_position),
         bins=(n_phase_bins * 2, n_pos_bins),
         range=((0, 4 * np.pi), (-1, 1)),
     )
@@ -112,20 +118,17 @@ def imshow_phase_precession(
         # smooth over the phase dimension to make it look nicer
         from scipy.ndimage import gaussian_filter
 
-        h = gaussian_filter(hh[0], sigma=(0, 1))
+        h = gaussian_filter(hh[0], sigma=(1, 5))
 
     def __do_plot__(axs):
-        ax = axs[0]
-        ax.plot(normalised_position, normalised_phase, "k.", markersize=2)
-        ax.set_xlim(-1, 1)
-        xtick_locs = np.linspace(-1, 1, 3)
-        ax.set_ylim(0, 4 * np.pi)
-        ax.set_xticks(xtick_locs, list(map(str, xtick_locs)))
-        ax.set_yticks(
-            [0, np.pi, 2 * np.pi, 3 * np.pi, 4 * np.pi], ["0", "π", "2π", "3π", "4π"]
+        plot_regressor(
+            regressor,
+            normalised_position,
+            normalised_phase,
+            result,
+            ax=axs[0],
+            **kwargs,
         )
-        ax.set_xlabel("Normalised position")
-        ax.set_ylabel("Normalised phase")
         ax = axs[1]
         pmesh = ax.pcolormesh(X, Y, h, shading="nearest")
         ax.set_xlim(-1, 1)
@@ -472,10 +475,31 @@ def plot_lfp_and_mean_spiking_phase(run: RunProps, **kwargs):
     run : RunProps
         The run to plot.
     **kwargs : dict
-        Additional keyword arguments for plotting."""
+        Additional keyword arguments for plotting.
+        Valid entries:
+        colour - bool
+            whether to have coloured circles for the mean phase of spiking
+            or a black line and faded grey lines for all other spikes. Default is False.
+
+    """
 
     assert hasattr(run, "lfp")
+    # parse kwargs
+    # plot the mean spikes in colour or black
+    colour = kwargs.get("colour", False)
+    # colour all spikes in colour or black
+    colour_all = kwargs.get("colour_all", False)
+    circ_cmap = kwargs.get("circ_cmap", "hsv")
+    marker = kwargs.get("marker", "|")
+    # line width for the mean spikes and all spikes
+    mean_lw = kwargs.get("mean_lw", 5)
+    spike_lw = kwargs.get("spike_lw", 2)
+
+    # hard-code some plotting stuff
+    norm = colours.Normalize(-np.pi, np.pi, False)
+
     _, (ax0, ax) = plt.subplots(2, 1, figsize=(12, 12))
+
     ax0.plot(
         run.parent.binned_data.bin_edges[0][:-1],
         run.parent.binned_data.binned_data[0],
@@ -491,60 +515,101 @@ def plot_lfp_and_mean_spiking_phase(run: RunProps, **kwargs):
 
     sig = run.lfp.filtered_signal[0]
     t = run.lfp.time
-    ax.plot(t, sig.data, color="lightgrey", lw=4, zorder=0)
-    # colored_line(
-    #     t,
-    #     sig,
-    #     np.ravel(run.lfp.phase + np.pi),
-    #     ax=ax,
-    #     cmap="hsv",
-    #     alpha=0.4,
-    #     lw=4,
-    #     zorder=0,
-    # )
+
+    # plot the band-pass filtered LFP
+    # ax.plot(t, sig.data, color="lightgrey", lw=4, zorder=0)
+    # debugging - plot lfp line coloured by phase
+    if colour_all:
+        colored_line(
+            t,
+            sig.data,
+            np.ravel(run.lfp.phase),
+            ax,
+            cmap="hsv",
+            norm=colours.Normalize(-np.pi, np.pi, False),
+        )
+    else:
+        ax.plot(t, sig.data, color="lightgrey", lw=4, zorder=0)
+
     # get the minima of the filtered signal to show where theta cycles begin/ end
     minima = argrelextrema(run.lfp.filtered_signal.ravel(), np.less)[0]
     ax.vlines(
         run.lfp.time[minima],
         np.nanmin(run.lfp.filtered_signal),
         np.nanmax(run.lfp.filtered_signal),
-        color="k",
-        alpha=0.2,
+        color="r",
+        alpha=0.4,
     )
-    # Set the x limit to the bounds of where the spikes occur
+
+    # Plot all the spikes in the run and colour them by phase if colour_all is True
     spike_times = run.lfp.spiking_var("time")
     spike_amp = run.lfp.spiking_var("filtered_signal")
-    ax.scatter(
-        spike_times, spike_amp, color="k", marker="|", s=250, alpha=1.0, zorder=2
-    )
+    if colour_all:
+        spike_phase = run.lfp.spiking_var("phase")
+        ax.scatter(
+            spike_times,
+            spike_amp,
+            c=spike_phase,
+            cmap=circ_cmap,
+            norm=norm,
+            marker=marker,
+            s=1550,
+            # alpha=0.25,
+            zorder=2,
+            lw=spike_lw,
+        )
+    else:
+        ax.scatter(
+            spike_times,
+            spike_amp,
+            color="k",
+            marker=marker,
+            s=1550,
+            alpha=0.25,
+            zorder=2,
+            lw=spike_lw,
+        )
     mean_phase = run.lfp.mean_spiking_var("phase")
     mean_phase_time = run.lfp.mean_spiking_var("time")
     # these times are means based on spiking events and so
     # may not have a direct corresponding value in the time array
     # t so lets figure out which index is the closest
-    nearest_times_idx = np.argmin(np.abs(t - mean_phase_time.T), axis=1)
-    # and calculate the amplitude at that time
-    nearest_amp = np.take(sig, np.ravel(nearest_times_idx))
-    circ_cmap = kwargs.get("circ_cmap", "hsv")
-    scat = ax.scatter(
-        x=np.ravel(mean_phase_time),
-        y=nearest_amp,
-        c=np.ravel(mean_phase),
-        s=220,
-        cmap=circ_cmap,
-        zorder=3,
-        norm=colours.Normalize(-np.pi, np.pi, False),
-    )
-    cbar = plt.colorbar(
-        scat,
-        ax=ax,
-        orientation="horizontal",
-        pad=0.2,
-        ticks=[-np.pi, 0, np.pi],
-        shrink=0.8,
-    )
-    cbar.set_label("Mean spiking phase (radians)", fontsize=18)
-    cbar.ax.set_xticklabels(["-π", "0", "π"])
+    nearest_y = np.interp(mean_phase_time, t, sig.data)
+    if colour:
+        # plot mean (phase) spikes coloured by LFP phase value
+        scat = ax.scatter(
+            x=np.ravel(mean_phase_time),
+            y=nearest_y,
+            c=np.ravel(mean_phase),
+            marker=marker,
+            s=1220,
+            lw=mean_lw,
+            cmap=circ_cmap,
+            zorder=3,
+            norm=norm,
+        )
+        cbar = plt.colorbar(
+            scat,
+            ax=ax,
+            orientation="horizontal",
+            pad=0.2,
+            ticks=[-np.pi, 0, np.pi],
+            shrink=0.8,
+        )
+        cbar.set_label("Mean spiking phase (radians)", fontsize=18)
+        cbar.ax.set_xticklabels(["-π", "0", "π"])
+
+    else:
+        # plot mean (phase) spikes in black/ grey
+        scat = ax.scatter(
+            x=np.ravel(mean_phase_time),
+            y=nearest_y,
+            s=1550,
+            color="k",
+            zorder=3,
+            marker=marker,
+            lw=mean_lw,
+        )
     ax.set_yticks([])
     min_run = np.min(run.xy[0, :])
     max_run = np.max(run.xy[0, :])
@@ -552,9 +617,9 @@ def plot_lfp_and_mean_spiking_phase(run: RunProps, **kwargs):
         ax0,
         ax,
         (min_run, max_run),
-        (run.spike_times[0], run.spike_times[-1]),
+        (run.lfp.spike_times[0], run.lfp.spike_times[-1]),
     )
-    ax.set_xlim(run.spike_times[0], run.spike_times[-1])
+    ax.set_xlim(run.lfp.spike_times[0], run.lfp.spike_times[-1])
     ax.set_xlabel("Time (s)", fontsize=18)
 
     return ax
@@ -691,3 +756,72 @@ def plot_spikes_in_runs_per_field(
         axes2.set_yticks(ytick_locs, list(map(str, spikes_per_run)))
         axes2.set_ylim(ax.get_ylim())
         axes2.set_ylabel("Spikes per field", rotation=270, labelpad=10)
+
+
+def plot_regressor(
+    regressor: str,
+    vals: np.ndarray,
+    pha: np.ndarray,
+    result: CircStatsResults | None = None,
+    ax=None,
+    **kwargs,
+):
+    """
+    Plot the regressor against the phase
+
+    Parameters
+    ----------
+    regressor : str
+        The regressor to plot
+    vals : np.ndarray
+        The values of the regressor - pos_d etc
+    pha : np.ndarray
+        The phase values
+    ax : matplotlib.axes.Axes
+        The axes to plot on
+
+    Returns
+    -------
+    ax : matplotlib.axes.Axes
+        The axes with the plot
+    """
+    subaxis_title_fontsize = 10
+    col = kwargs.get("col", "k")
+    ms = kwargs.get("ms", 3)
+
+    if ax is None:
+        fig = plt.figure(figsize=(3, 5))
+        ax = fig.add_subplot(111)
+
+    slope = result.slope if result is not None else 0
+    intercept = result.intercept if result is not None else 0
+
+    mm = (0, -4 * np.pi, -2 * np.pi, 2 * np.pi, 4 * np.pi)
+
+    for m in mm:
+        ax.plot(
+            (-1, 1),
+            (-slope + intercept + m, slope + intercept + m),
+            "r",
+            lw=3,
+            zorder=2,
+        )
+        ax.plot(vals, pha + m, ".", c=col, ms=ms, zorder=1)
+
+    ax.set_xlim(-1, 1)
+    xtick_locs = np.linspace(-1, 1, 3)
+    ax.set_xticks(xtick_locs, list(map(str, xtick_locs)))
+    ax.set_yticks(sorted(mm), ["-4π", "-2π", "0", "2π", "4π"])
+    ax.set_ylim(-2 * np.pi, 4 * np.pi)
+    title_str0 = f"{regressor} vs phase: slope = {slope:.2f}"
+    title_str1 = f"\nintercept = {intercept:.2f}"
+    if result is not None:
+        title_str2 = f"\np_shuffled = {result.p_shuffled:.2f}"
+    else:
+        title_str2 = ""
+    title_str = title_str0 + title_str1 + title_str2
+    ax.set_title(title_str, fontsize=subaxis_title_fontsize)
+    ax.set_ylabel("Phase", fontsize=subaxis_title_fontsize)
+    ax.set_xlabel("Normalised position", fontsize=subaxis_title_fontsize)
+
+    return ax

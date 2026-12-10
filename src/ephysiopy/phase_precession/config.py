@@ -31,7 +31,7 @@ phase_precession_config = {
     "speed_smoothing_window_len": 15,
     # cm/s - original value = 2.5; lowered for mice
     "minimum_allowed_run_speed": 0.5,
-    "minimum_allowed_run_duration": 1,  # in seconds
+    "minimum_allowed_run_duration": 0.5,  # in seconds
     "min_spikes": 1,  # min allowed spikes per run
     # instantaneous firing rate (ifr) smoothing constant
     "ifr_smoothing_constant": 1.0 / 3,

@@ -11,8 +11,8 @@ the euclidean distance along the linear track
 import copy
 
 import matplotlib.pyplot as plt
-import matplotlib.transforms as transforms
 import numpy as np
+from matplotlib import transforms
 from matplotlib.patches import Rectangle
 
 from ephysiopy.common.fieldproperties import (
@@ -27,32 +27,6 @@ from ephysiopy.common.utils import (
 )
 from ephysiopy.io.recording import AxonaTrial
 from ephysiopy.phase_precession.phase_precession import phasePrecessionND
-
-MIN_THETA = 6
-MAX_THETA = 10
-# defines start/ end of theta cycle
-MIN_ALLOWED_SPIKE_PHASE = np.pi
-# percentile power below which theta cycles are rejected
-MIN_POWER_THRESHOLD = 20  # percentile - total guess at the value
-POS_SAMPLE_RATE = 50  # Hz
-# SOME FIELD THRESHOLDS
-FIELD_THRESHOLD_PERCENT = 50
-FIELD_RATE_THRESHOLD = 0.5
-MIN_FIELD_SIZE_IN_BINS = 3
-MIN_SPIKES_PER_RUN = 3
-# SOME RUN THRESHOLDS
-MIN_RUN_LENGTH = 1  # seconds
-EXCLUDE_SPEEDS = (0, 0.5)  # cm/s
-# CONSTANTS FOR THE REGRESSION
-N_PERMUTATIONS = 1000
-ALPHA = 0.05
-# The hypothesis to test:
-# -1 = negatively correlated
-#  0 = correlated in either direction
-# +1 = positively correlated
-HYPOTHESIS = 0
-# Calculate confidence intervals via jackknife (True) or bootstrap (False)
-CONF = True
 
 
 def run_phase_analysis(
@@ -75,12 +49,12 @@ def run_phase_analysis(
            results for that field
 
     """
-    run_direction = kwargs.get("run_direction", "e")
-    track_end_size = kwargs.get("track_end_size", 6)
+    run_direction = kwargs.pop("run_direction")
+    track_end_size = kwargs.pop("track_end_size")
     add_runs_to_plot = kwargs.get("add_runs_to_plot", None)
 
     trial = apply_linear_track_filter(
-        trial, run_direction=run_direction, track_end_size=track_end_size
+        trial, run_direction=run_direction, track_end_size=track_end_size, **kwargs
     )
     PP = phasePrecessionND(
         trial,
@@ -118,7 +92,8 @@ def run_phase_analysis(
                     ms=8,
                 )
 
-    except Exception:
+    except Exception as e:
+        print(e)
         results = None
 
     if kwargs.get("return_pp", False):
@@ -154,7 +129,7 @@ def fieldprops_phase_precession(P: phasePrecessionND, **kwargs):
                             trial, cluster and channel information, with the
                             field properties and phase positions attached
     """
-    run_direction = kwargs.get("run_direction", "e")
+    run_direction = kwargs.get("run_direction")
     # get the field properties for the linear track
     f_props = get_field_props_for_linear_track(P, **kwargs)
     if not f_props:
@@ -218,8 +193,8 @@ def apply_linear_track_filter(
     **kws,
 ):
     # pull out all the keyword arguments
-    exclude_speeds = kws.get("exclude_speeds", (0, 0.5))
-    track_end_size = kws.get("track_end_size", 6)
+    exclude_speeds = kws.get("exclude_speeds")
+    track_end_size = kws.get("track_end_size")
 
     # filter the data for speed, direction and position
     # position filter is there to remove the start and end of the track
